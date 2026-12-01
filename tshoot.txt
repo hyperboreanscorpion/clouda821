@@ -1,3 +1,31 @@
+trend_chart = (
+    trend_charts.get("portfolio_trend")
+    if trend_charts
+    else None
+)
+
+if trend_chart and Path(trend_chart).exists():
+
+    story.append(Image(
+        str(trend_chart),
+        width=6.9 * inch,
+        height=3.3 * inch,
+        kind="proportional",
+    ))
+
+else:
+    story.append(Paragraph(
+        "Portfolio risk history will appear here after at least two valid assessment snapshots are recorded.",
+        styles["BodyReport"]
+    ))
+
+
+
+-----
+
+
+
+
 # Remove exact duplicate findings while preserving distinct credentials
 dedupe_columns = [
     "SUBSCRIPTION_ID",
