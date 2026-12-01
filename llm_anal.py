@@ -135,6 +135,52 @@ REQUEST_INTERVAL_SECONDS = float(
 #        risk_level,
 #    )
 
+def load_subscription_risk_metadata(
+    scorecards_file: Path,
+) -> dict:
+
+    if not scorecards_file.exists():
+        fail(f"Subscription scorecard not found: {scorecards_file}")
+
+    scorecards_df = pd.read_csv(
+        scorecards_file,
+        dtype=str,
+        keep_default_na=False,
+    )
+
+    required_columns = [
+        "Subscription",
+        "Risk Score",
+        "Risk Level",
+    ]
+
+    missing = [
+        col for col in required_columns
+        if col not in scorecards_df.columns
+    ]
+
+    if missing:
+        fail(
+            "Subscription scorecard is missing required columns: "
+            + ", ".join(missing)
+        )
+
+    metadata = {}
+
+    for _, row in scorecards_df.iterrows():
+
+        subscription = row["Subscription"].strip()
+
+        if not subscription:
+            continue
+
+        metadata[subscription] = {
+            "RISK_SCORE": row["Risk Score"].strip(),
+            "RISK_LEVEL": row["Risk Level"].strip(),
+        }
+
+    return metadata
+    
 def build_resource_group_summary(
     findings_df: pd.DataFrame,
 ) -> str:
@@ -582,6 +628,8 @@ def analyze_subscription(
     prompt_template: str,
     subscription_name: str,
     findings_df: pd.DataFrame,
+    risk_score: str,
+    risk_level: str,
 ) -> str:
 
     findings_payload = (
@@ -604,6 +652,12 @@ def analyze_subscription(
  #       f"{risk_level}\n\n"
  #       + findings_payload
  #   )
+
+    findings_payload = (
+        f"SUPPLIED_RISK_SCORE: {risk_score or 'NEEDS_REVIEW'}\n"
+        f"SUPPLIED_RISK_LEVEL: {risk_level or 'NEEDS_REVIEW'}\n\n"
+        + findings_payload
+    )
 
     critical_count = (
         findings_df["SEVERITY"] == "Critical"
@@ -664,6 +718,12 @@ def main():
     )
 
     parser.add_argument(
+        "--scorecards",
+        required=True,
+        help="Path to cloud_subscription_scorecards.csv",
+    )
+
+    parser.add_argument(
         "--output",
         required=True,
     )
@@ -704,6 +764,12 @@ def main():
     log(
         f"Loading inventory: "
         f"{input_csv}"
+    )
+
+    scorecards_file = Path(args.scorecards)
+
+    risk_metadata = load_subscription_risk_metadata(
+        scorecards_file
     )
 
     df = pd.read_csv(
@@ -787,11 +853,35 @@ def main():
 
         try:
 
+     #       report = analyze_subscription(
+     #           client=client,
+     #           prompt_template=prompt_template,
+     #           subscription_name=subscription_name,
+     #           findings_df=sub_df,
+     #       )
+
+            subscription_risk = risk_metadata.get(
+                subscription_name,
+                {}
+            )
+
+            risk_score = subscription_risk.get(
+                "RISK_SCORE",
+                ""
+            )
+
+            risk_level = subscription_risk.get(
+                "RISK_LEVEL",
+                ""
+            )
+
             report = analyze_subscription(
                 client=client,
                 prompt_template=prompt_template,
                 subscription_name=subscription_name,
                 findings_df=sub_df,
+                risk_score=risk_score,
+                risk_level=risk_level,
             )
 
 #            safe_name = re.sub(
