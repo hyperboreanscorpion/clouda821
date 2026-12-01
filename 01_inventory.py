@@ -120,22 +120,22 @@ def normalize_severity(value: str) -> str:
 
 #    return "Other"
 
-
 def make_vuln_hash(
     subscription_id,
     resource_uid,
     check_id,
+    resource_name,
 ):
-    raw = (
-        str(subscription_id)
-        + str(resource_uid)
-        + str(check_id)
-    )
+    raw = "|".join([
+        str(subscription_id or "").strip().lower(),
+        str(resource_uid or "").strip().lower(),
+        str(check_id or "").strip().lower(),
+        str(resource_name or "").strip().lower(),
+    ])
 
     return hashlib.sha256(
         raw.encode("utf-8")
     ).hexdigest()
-
 
 # ============================================================
 # LOAD JSON FILES
@@ -470,21 +470,13 @@ def normalize_inventory(df: pd.DataFrame):
         )
     else:
         df["COMPLIANCE"] = ""
-
+    
     df["VULN_HASH"] = df.apply(
         lambda row: make_vuln_hash(
-            row.get(
-                "cloud.account.uid",
-                ""
-            ),
-            row.get(
-                "RESOURCE_UID",
-                ""
-            ),
-            row.get(
-                "metadata.event_code",
-                ""
-            ),
+            row.get("cloud.account.uid", ""),
+            row.get("RESOURCE_UID", ""),
+            row.get("metadata.event_code", ""),
+            row.get("RESOURCE_NAME", ""),
         ),
         axis=1,
     )
@@ -674,28 +666,76 @@ def main():
         index=False,
     )
 
+
     # -----------------------------------
-    # Remove duplicate findings
+    # DUPLICATE ANALYSIS AND REMOVAL
     # -----------------------------------
 
     pre_dedup_count = len(inventory)
 
-    inventory = inventory.drop_duplicates(
-        subset=[
-            "SUBSCRIPTION_ID",
-            "RESOURCE_UID",
-            "CHECK_ID",
-        ],
+    # Normalize comparison fields
+    dedup_columns = [
+        "SUBSCRIPTION_ID",
+        "RESOURCE_UID",
+        "CHECK_ID",
+        "RESOURCE_NAME",
+    ]
+
+    for column in dedup_columns:
+        inventory[column] = (
+            inventory[column]
+            .fillna("")
+            .astype(str)
+            .str.strip()
+            .str.lower()
+        )
+
+    # Identify Entra findings
+    entra_mask = (
+        inventory["CHECK_ID"]
+        .str.startswith("entra_", na=False)
+    )
+
+    # Exact duplicates across all findings
+    exact_duplicate_mask = inventory.duplicated(
+        subset=dedup_columns,
         keep="first",
+    )
+
+    exact_duplicates_removed = int(
+        exact_duplicate_mask.sum()
+    )
+
+    # Remove exact duplicates
+    inventory = inventory.loc[
+        ~exact_duplicate_mask
+    ].copy()
+
+    # Separate Entra and subscription duplicate statistics
+    entra_duplicates_removed = int(
+        (
+            exact_duplicate_mask
+            & entra_mask
+        ).sum()
+    )
+
+    subscription_duplicates_removed = int(
+        (
+            exact_duplicate_mask
+            & ~entra_mask
+        ).sum()
     )
 
     post_dedup_count = len(inventory)
 
-    print(
-        f"Deduplicated findings: "
-        f"{pre_dedup_count} -> {post_dedup_count} "
-        f"(removed {pre_dedup_count - post_dedup_count})"
-    )
+    print("\nDEDUPLICATION SUMMARY")
+    print("-" * 45)
+    print(f"Before deduplication: {pre_dedup_count}")
+    print(f"Exact duplicates removed: {exact_duplicates_removed}")
+    print(f"Entra duplicates removed: {entra_duplicates_removed}")
+    print(f"Subscription duplicates removed: {subscription_duplicates_removed}")
+    print(f"Remaining findings: {post_dedup_count}")
+
 
     llm_input = inventory[
         inventory["SEVERITY"].isin(
