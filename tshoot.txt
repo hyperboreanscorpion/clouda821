@@ -1,3 +1,8 @@
+--scorecards "$(Pipeline.Workspace)/YOUR_ARTIFACT_PATH/cloud_subscription_scorecards.csv"
+
+
+
+
 trend_chart = (
     trend_charts.get("portfolio_trend")
     if trend_charts
