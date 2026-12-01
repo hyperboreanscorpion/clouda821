@@ -174,9 +174,24 @@ def load_subscription_risk_metadata(
         if not subscription:
             continue
 
+        risk_score = row["Risk Score"].strip()
+        risk_level = row["Risk Level"].strip().upper()
+        
+        if not risk_score or not risk_level:
+            fail(
+                f"Missing Risk Score or Risk Level "
+                f"for subscription: {subscription}"
+            )
+        
+        if risk_level not in {"RED", "ORANGE", "GREEN"}:
+            fail(
+                f"Invalid Risk Level '{risk_level}' "
+                f"for subscription: {subscription}"
+            )
+        
         metadata[subscription] = {
-            "RISK_SCORE": row["Risk Score"].strip(),
-            "RISK_LEVEL": row["Risk Level"].strip(),
+            "RISK_SCORE": risk_score,
+            "RISK_LEVEL": risk_level,
         }
 
     return metadata
@@ -777,6 +792,27 @@ def main():
         scorecards_file
     )
 
+    subscription_risk = risk_metadata.get(
+        str(subscription_name).strip(),
+        {}
+    )
+    
+    if not subscription_risk:
+        raise ValueError(
+            f"No scorecard entry found for subscription: "
+            f"{subscription_name}"
+        )
+    
+    risk_score = subscription_risk["RISK_SCORE"]
+    risk_level = subscription_risk["RISK_LEVEL"]
+    
+    log(
+        f"Authoritative ARC Risk Assessment | "
+        f"Subscription: {subscription_name} | "
+        f"Risk Score: {risk_score} | "
+        f"Risk Level: {risk_level}"
+    )
+
     df = pd.read_csv(
         input_csv,
         dtype=str,
@@ -894,6 +930,30 @@ def main():
                 risk_score=risk_score,
                 risk_level=risk_level,
             )
+
+            # --------------------------------------------------------
+            # Enforce authoritative ARC risk assessment in report
+            # --------------------------------------------------------
+            
+            authoritative_risk_section = (
+                f"## ARC Risk Assessment\n\n"
+                f"**Official ARC Risk Score:** {risk_score}\n\n"
+                f"**Official ARC Risk Level:** {risk_level}\n\n"
+                f"The risk score and classification above are the "
+                f"authoritative results calculated by the ARC assessment "
+                f"pipeline. They are not recalculated by AI analysis.\n\n"
+            )
+            
+            # Remove any LLM-generated placeholder wording.
+            report = re.sub(
+                r"NEEDS_REVIEW",
+                "See the authoritative ARC Risk Assessment above",
+                report,
+                flags=re.IGNORECASE,
+            )
+            
+            # Put authoritative assessment at the beginning.
+            report = authoritative_risk_section + report
 
 #            safe_name = re.sub(
 #                r"[^A-Za-z0-9_.-]",
