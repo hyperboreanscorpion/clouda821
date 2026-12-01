@@ -114,6 +114,119 @@ def wrap_table_dataframe(
 
     return wrapped
 
+
+def build_history_from_reports(
+    history_root,
+):
+    rows = []
+
+    if not history_root.exists():
+        return pd.DataFrame()
+
+    for assessment_dir in sorted(history_root.iterdir()):
+
+        if not assessment_dir.is_dir():
+            continue
+
+        metrics_file = (
+            assessment_dir
+            / "cloud_metrics.csv"
+        )
+
+        if not metrics_file.exists():
+            continue
+
+        try:
+
+            metrics = pd.read_csv(
+                metrics_file,
+                dtype=str,
+            )
+
+            def metric(name, default=None):
+
+                vals = metrics.loc[
+                    metrics["Metric"] == name,
+                    "Value",
+                ]
+
+                return (
+                    vals.iloc[0]
+                    if not vals.empty
+                    else default
+                )
+
+            rows.append(
+                {
+                    "AssessmentDate":
+                        assessment_dir.name,
+
+                    "PortfolioRiskScore":
+                        metric(
+                            "Portfolio Risk Score",
+                            0,
+                        ),
+
+                    "OverallRisk":
+                        metric(
+                            "Overall Risk",
+                            "N/A",
+                        ),
+
+                    "CriticalCount":
+                        metric(
+                            "Criticals",
+                            0,
+                        ),
+
+                    "HighCount":
+                        metric(
+                            "Highs",
+                            0,
+                        ),
+
+                    "MediumCount":
+                        metric(
+                            "Mediums",
+                            0,
+                        ),
+
+                    "Subscriptions":
+                        metric(
+                            "Subscriptions",
+                            0,
+                        ),
+                }
+            )
+
+        except Exception as exc:
+
+            print(
+                f"Skipping "
+                f"{assessment_dir}: {exc}"
+            )
+
+    history_df = pd.DataFrame(rows)
+
+    if not history_df.empty:
+
+        history_df[
+            "AssessmentDate"
+        ] = pd.to_datetime(
+            history_df[
+                "AssessmentDate"
+            ]
+        )
+
+        history_df = (
+            history_df
+            .sort_values(
+                "AssessmentDate"
+            )
+        )
+
+    return history_df
+
 def build_attention_section(
     inventory,
     scorecards_df,
@@ -1198,29 +1311,7 @@ def build_executive_pdf(
     resourcegroup_df,
     output_pdf,
 ):
-    """
-    Build a concise, executive-focused Azure cloud security report.
-
-    Page 1:
-        - Executive summary
-        - Portfolio KPIs
-        - Risk and finding trends
-        - Key exposure indicators
-
-    Page 2:
-        - Highest-risk subscriptions
-        - Highest-risk resource groups
-        - Executive remediation priorities
-
-    Existing metrics, risk scores, and assessment calculations
-    are preserved. This function only changes presentation.
-    """
-
-    from xml.sax.saxutils import escape
     from reportlab.lib.units import inch
-    from reportlab.lib.enums import TA_LEFT, TA_CENTER
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.pagesizes import letter
     from reportlab.platypus import (
         SimpleDocTemplate,
         Paragraph,
@@ -1229,582 +1320,127 @@ def build_executive_pdf(
         TableStyle,
         PageBreak,
         Image,
-        HRFlowable,
     )
 
-    # =========================================================
-    # COLORS
-    # =========================================================
-
-    navy = colors.HexColor("#17365D")
-    blue = colors.HexColor("#0078D4")
-    slate = colors.HexColor("#425466")
-    light = colors.HexColor("#F3F6F9")
-    pale_blue = colors.HexColor("#EAF2F8")
-    border = colors.HexColor("#D7DEE7")
-    red = colors.HexColor("#C62828")
-    amber = colors.HexColor("#B26A00")
-    green = colors.HexColor("#237A4B")
-    white = colors.white
-
-    # =========================================================
-    # DOCUMENT
-    # =========================================================
+    styles = getSampleStyleSheet()
 
     doc = SimpleDocTemplate(
         str(output_pdf),
         pagesize=letter,
         rightMargin=0.55 * inch,
         leftMargin=0.55 * inch,
-        topMargin=0.48 * inch,
-        bottomMargin=0.58 * inch,
-        title="ARC Cloud Security Executive Summary",
-        author="ARC Cloud Security",
+        topMargin=0.55 * inch,
+        bottomMargin=0.55 * inch,
     )
-
-    usable_width = 7.4 * inch
-
-    # =========================================================
-    # STYLES
-    # =========================================================
-
-    styles = getSampleStyleSheet()
-
-    styles.add(ParagraphStyle(
-        name="ExecTitle",
-        parent=styles["Title"],
-        fontName="Helvetica-Bold",
-        fontSize=21,
-        leading=25,
-        textColor=navy,
-        alignment=TA_LEFT,
-        spaceAfter=3,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecSubtitle",
-        parent=styles["Normal"],
-        fontSize=8,
-        leading=11,
-        textColor=slate,
-        spaceAfter=8,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecSection",
-        parent=styles["Heading2"],
-        fontName="Helvetica-Bold",
-        fontSize=11,
-        leading=14,
-        textColor=navy,
-        spaceBefore=7,
-        spaceAfter=5,
-        keepWithNext=True,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecBody",
-        parent=styles["BodyText"],
-        fontSize=8,
-        leading=11,
-        textColor=slate,
-        spaceAfter=4,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecSmall",
-        parent=styles["BodyText"],
-        fontSize=7,
-        leading=9,
-        textColor=slate,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecTableHeader",
-        parent=styles["BodyText"],
-        fontName="Helvetica-Bold",
-        fontSize=7,
-        leading=8,
-        textColor=white,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecTableCell",
-        parent=styles["BodyText"],
-        fontSize=7,
-        leading=9,
-        textColor=slate,
-        wordWrap="CJK",
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecKpiValue",
-        parent=styles["Normal"],
-        fontName="Helvetica-Bold",
-        fontSize=17,
-        leading=20,
-        textColor=navy,
-        alignment=TA_CENTER,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecKpiLabel",
-        parent=styles["Normal"],
-        fontName="Helvetica-Bold",
-        fontSize=6.5,
-        leading=8,
-        textColor=slate,
-        alignment=TA_CENTER,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecKpiNote",
-        parent=styles["Normal"],
-        fontSize=6.5,
-        leading=8,
-        textColor=slate,
-        alignment=TA_CENTER,
-    ))
-
-    styles.add(ParagraphStyle(
-        name="ExecCallout",
-        parent=styles["BodyText"],
-        fontSize=8,
-        leading=11,
-        textColor=navy,
-    ))
 
     story = []
 
-    # =========================================================
-    # SAFE DATA HELPERS
-    # =========================================================
-
     def metric(name, default="N/A"):
-
-        if (
-            metrics_df is None
-            or metrics_df.empty
-            or "Metric" not in metrics_df.columns
-            or "Value" not in metrics_df.columns
-        ):
-            return default
-
-        values = metrics_df.loc[
-            metrics_df["Metric"].astype(str) == name,
+        vals = metrics_df.loc[
+            metrics_df["Metric"] == name,
             "Value"
         ]
-
-        if values.empty:
-            return default
-
-        return values.iloc[0]
-
-    def safe(value):
-
-        if value is None:
-            return "—"
-
-        try:
-            if pd.isna(value):
-                return "—"
-        except (TypeError, ValueError):
-            pass
-
-        value = str(value).strip()
-
-        return escape(value if value else "—")
-
-    def format_score(value):
-
-        try:
-            return str(round(float(value), 1))
-        except (TypeError, ValueError):
-            return safe(value)
-
-    def risk_color(value):
-
-        value = str(value).upper()
-
-        if value == "RED":
-            return red
-
-        if value == "ORANGE":
-            return amber
-
-        return green
+        return vals.iloc[0] if not vals.empty else default
 
     # =========================================================
-    # REUSABLE TABLE
+    # PAGE 1
     # =========================================================
 
-    def executive_table(
-        dataframe,
-        columns,
-        widths,
-        max_rows=5,
-    ):
-
-        if dataframe is None or dataframe.empty:
-            return Paragraph(
-                "No data available for this section.",
-                styles["ExecBody"]
-            )
-
-        available_columns = [
-            column
-            for column in columns
-            if column in dataframe.columns
-        ]
-
-        if not available_columns:
-            return Paragraph(
-                "No applicable data available.",
-                styles["ExecBody"]
-            )
-
-        view = dataframe[
-            available_columns
-        ].head(max_rows).copy()
-
-        data = [[
+    header = Table(
+        [[
             Paragraph(
-                safe(column),
-                styles["ExecTableHeader"]
+                "Cloud Security Executive Summary",
+                styles["Title"]
             )
-            for column in available_columns
-        ]]
-
-        for row in view.itertuples(
-            index=False,
-            name=None
-        ):
-
-            data.append([
-                Paragraph(
-                    safe(value),
-                    styles["ExecTableCell"]
-                )
-                for value in row
-            ])
-
-        selected_widths = widths[:len(available_columns)]
-
-        table = Table(
-            data,
-            colWidths=selected_widths,
-            repeatRows=1,
-            hAlign="LEFT",
-        )
-
-        table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), navy),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [
-                white,
-                light,
-            ]),
-            ("LINEBELOW", (0, 0), (-1, 0), 1, blue),
-            ("LINEBELOW", (0, 1), (-1, -1), 0.35, border),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 5),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-            ("TOPPADDING", (0, 0), (-1, -1), 5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ]))
-
-        return table
-
-    # =========================================================
-    # KPI CARD
-    # =========================================================
-
-    def kpi_card(
-        label,
-        value,
-        note="",
-        accent=blue,
-    ):
-
-        card = Table(
-            [
-                [
-                    Paragraph(
-                        safe(value),
-                        styles["ExecKpiValue"]
-                    )
-                ],
-                [
-                    Paragraph(
-                        safe(label).upper(),
-                        styles["ExecKpiLabel"]
-                    )
-                ],
-                [
-                    Paragraph(
-                        safe(note),
-                        styles["ExecKpiNote"]
-                    )
-                ],
-            ],
-            colWidths=[1.78 * inch],
-        )
-
-        card.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), light),
-            ("BOX", (0, 0), (-1, -1), 0.6, border),
-            ("LINEBEFORE", (0, 0), (0, -1), 3, accent),
-            ("TOPPADDING", (0, 0), (-1, -1), 5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ]))
-
-        return card
-
-    # =========================================================
-    # PAGE FOOTER
-    # =========================================================
-
-    def page_chrome(canvas, doc):
-
-        canvas.saveState()
-
-        width, height = letter
-
-        canvas.setStrokeColor(border)
-        canvas.setLineWidth(0.5)
-
-        canvas.line(
-            0.55 * inch,
-            0.38 * inch,
-            width - 0.55 * inch,
-            0.38 * inch,
-        )
-
-        canvas.setFont("Helvetica", 7)
-        canvas.setFillColor(slate)
-
-        canvas.drawString(
-            0.58 * inch,
-            0.22 * inch,
-            "ARC  |  AZURE CLOUD SECURITY  |  EXECUTIVE SUMMARY",
-        )
-
-        canvas.drawRightString(
-            width - 0.58 * inch,
-            0.22 * inch,
-            f"Page {doc.page}",
-        )
-
-        canvas.restoreState()
-
-    # =========================================================
-    # PAGE 1 — EXECUTIVE OVERVIEW
-    # =========================================================
-
-    story.append(Paragraph(
-        "Cloud Security Executive Summary",
-        styles["ExecTitle"]
-    ))
-
-    story.append(Paragraph(
-        "AZURE CLOUD SECURITY POSTURE  |  "
-        + pd.Timestamp.now(tz="UTC").strftime("%B %d, %Y UTC"),
-        styles["ExecSubtitle"]
-    ))
-
-    story.append(HRFlowable(
-        width="100%",
-        thickness=1.2,
-        color=blue,
-        spaceAfter=9,
-    ))
-
-    overall_risk = metric("Overall Risk")
-    portfolio_score = metric("Portfolio Risk Score")
-    critical_count = metric("Criticals", 0)
-    high_count = metric("Highs", 0)
-    subscription_count = metric("Subscriptions", 0)
-
-    public_exposure = metric(
-        "Subscriptions With Public Exposure",
-        0
+        ]],
+        colWidths=[7.0 * inch]
     )
 
-    identity_exposure = metric(
-        "Subscriptions With Identity Exposure",
-        0
+    header.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#17365D")),
+            ("TEXTCOLOR", (0,0), (-1,-1), colors.white),
+            ("TOPPADDING", (0,0), (-1,-1), 10),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 10),
+        ])
     )
 
-    network_exposure = metric(
-        "Subscriptions With Network Exposure",
-        "N/A"
+    story.append(header)
+
+    story.append(
+        Paragraph(
+            pd.Timestamp.now("UTC").strftime(
+                "%B %d, %Y"
+            ),
+            styles["Normal"]
+        )
     )
 
-    # ---------------------------------------------------------
-    # Executive summary
-    # ---------------------------------------------------------
-
-    story.append(Paragraph(
-        "Executive Overview",
-        styles["ExecSection"]
-    ))
+    story.append(Spacer(1, 15))
 
     summary_text = (
-        f"The Azure environment currently has an overall risk "
-        f"classification of <b>{safe(overall_risk)}</b>, with a "
-        f"portfolio risk score of <b>{safe(portfolio_score)}/100</b>. "
-        f"The assessment covered <b>{safe(subscription_count)}</b> "
-        f"subscriptions and identified "
-        f"<b>{safe(critical_count)}</b> Critical and "
-        f"<b>{safe(high_count)}</b> High-severity findings. "
-        f"Executive attention should focus on Critical findings and "
-        f"the public and identity exposure identified across the environment."
+        f"Overall portfolio risk is "
+        f"<b>{metric('Overall Risk')}</b> "
+        f"(Score {metric('Portfolio Risk Score')}/100). "
+        f"The assessment evaluated "
+        f"{metric('Subscriptions')} subscriptions and identified "
+        f"{metric('Criticals')} Critical findings and "
+        f"{metric('Highs')} High findings. "
+        f"Public exposure was identified in "
+        f"{metric('Subscriptions With Public Exposure')} subscriptions "
+        f"and identity exposure was identified in "
+        f"{metric('Subscriptions With Identity Exposure')} subscriptions."
     )
 
-    summary_box = Table(
-        [[Paragraph(
-            summary_text,
-            styles["ExecCallout"]
-        )]],
-        colWidths=[usable_width],
+    executive_box = Table(
+        [[
+            Paragraph(
+                summary_text,
+                styles["BodyText"]
+            )
+        ]],
+        colWidths=[6.8 * inch]
     )
 
-    summary_box.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), pale_blue),
-        ("BOX", (0, 0), (-1, -1), 0.7, border),
-        ("LINEBEFORE", (0, 0), (0, -1), 3, blue),
-        ("LEFTPADDING", (0, 0), (-1, -1), 9),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-    ]))
+    executive_box.setStyle(
+        TableStyle([
+            ("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#F3F6F9")),
+            ("BOX",(0,0),(-1,-1),1,colors.HexColor("#D7DEE7")),
+            ("LEFTPADDING",(0,0),(-1,-1),10),
+            ("RIGHTPADDING",(0,0),(-1,-1),10),
+        ])
+    )
 
-    story.append(summary_box)
-    story.append(Spacer(1, 9))
-
-    # ---------------------------------------------------------
-    # KPI cards
-    # ---------------------------------------------------------
-
-    story.append(Paragraph(
-        "Portfolio Security Indicators",
-        styles["ExecSection"]
-    ))
+    story.append(Spacer(1, 15))
 
     kpi_data = [[
-        kpi_card(
-            "Overall Risk",
-            overall_risk,
-            "Portfolio classification",
-            risk_color(overall_risk),
-        ),
-        kpi_card(
-            "Risk Score",
-            portfolio_score,
-            "Portfolio score / 100",
-            blue,
-        ),
-        kpi_card(
-            "Critical Findings",
-            critical_count,
-            "Priority remediation",
-            red,
-        ),
-        kpi_card(
-            "High Findings",
-            high_count,
-            "Elevated remediation",
-            amber,
-        ),
+        f"Risk\n{metric('Overall Risk')}",
+        f"Score\n{metric('Portfolio Risk Score')}",
+        f"Criticals\n{metric('Criticals')}",
+        f"Public Exposure\n{metric('Subscriptions With Public Exposure')}",
     ]]
 
-    kpi_table = Table(
+    kpis = Table(
         kpi_data,
-        colWidths=[1.85 * inch] * 4,
-        hAlign="LEFT",
+        colWidths=[1.6*inch]*4,
     )
 
-    kpi_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 2),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+    kpis.setStyle(TableStyle([
+        ("GRID",(0,0),(-1,-1),0.5,colors.black),
+        ("ALIGN",(0,0),(-1,-1),"CENTER"),
+        ("FONTSIZE",(0,0),(-1,-1),10),
     ]))
 
-    story.append(kpi_table)
-    story.append(Spacer(1, 8))
+    story.append(kpis)
 
-    # ---------------------------------------------------------
-    # Exposure snapshot
-    # ---------------------------------------------------------
+    story.append(Spacer(1, 15))
 
-    story.append(Paragraph(
-        "Key Security Exposure",
-        styles["ExecSection"]
-    ))
-
-    exposure_data = [
-        [
-            Paragraph(
-                "<b>Public exposure</b>",
-                styles["ExecTableCell"]
-            ),
-            Paragraph(
-                "<b>Identity exposure</b>",
-                styles["ExecTableCell"]
-            ),
-            Paragraph(
-                "<b>Network exposure</b>",
-                styles["ExecTableCell"]
-            ),
-        ],
-        [
-            Paragraph(
-                f"<b>{safe(public_exposure)}</b> subscription(s)",
-                styles["ExecBody"]
-            ),
-            Paragraph(
-                f"<b>{safe(identity_exposure)}</b> subscription(s)",
-                styles["ExecBody"]
-            ),
-            Paragraph(
-                f"<b>{safe(network_exposure)}</b> subscription(s)",
-                styles["ExecBody"]
-            ),
-        ],
-    ]
-
-    exposure_table = Table(
-        exposure_data,
-        colWidths=[
-            usable_width / 3,
-            usable_width / 3,
-            usable_width / 3,
-        ],
+    story.append(
+        Paragraph(
+            "Portfolio Trend",
+            styles["Heading2"]
+        )
     )
-
-    exposure_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), slate),
-        ("BACKGROUND", (0, 1), (-1, 1), light),
-        ("BOX", (0, 0), (-1, -1), 0.5, border),
-        ("INNERGRID", (0, 0), (-1, -1), 0.35, border),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ]))
-
-    story.append(exposure_table)
-    story.append(Spacer(1, 8))
-
-    # ---------------------------------------------------------
-    # Trend chart
-    # ---------------------------------------------------------
-
-    story.append(Paragraph(
-        "Security Assessment Trends",
-        styles["ExecSection"]
-    ))
 
     trend_chart = (
         trend_charts.get("portfolio_trend")
@@ -1813,240 +1449,179 @@ def build_executive_pdf(
     )
 
     if trend_chart and Path(trend_chart).exists():
-
-        story.append(Image(
-            str(trend_chart),
-            width=6.8 * inch,
-            height=2.15 * inch,
-            kind="proportional",
-        ))
-
-    else:
-
-        story.append(Paragraph(
-            "Trend history will be available after at least two "
-            "valid assessment snapshots have been recorded.",
-            styles["ExecBody"]
-        ))
-
-    # ---------------------------------------------------------
-    # Trend indicators
-    # ---------------------------------------------------------
+        story.append(
+            Image(
+                str(trend_chart),
+                width=6.5*inch,
+                height=3.0*inch
+            )
+        )
 
     if trend_df is not None and not trend_df.empty:
 
-        trend_metrics = [
-            "Previous Findings",
-            "Current Findings",
-            "New Findings",
-            "Resolved Findings",
+        trend_data = [
+            ["Metric", "Value"]
         ]
 
-        selected_trends = trend_df[
-            trend_df["Metric"].astype(str).isin(trend_metrics)
-        ].copy() if "Metric" in trend_df.columns else pd.DataFrame()
-
-        if not selected_trends.empty:
-
-            trend_display = selected_trends[
+        trend_data.extend(
+            trend_df[
                 ["Metric", "Value"]
-            ].copy()
+            ]
+            .head(6)
+            .values
+            .tolist()
+        )
 
-            story.append(executive_table(
-                trend_display,
-                ["Metric", "Value"],
-                [4.0 * inch, 3.4 * inch],
-                max_rows=4,
-            ))
+        story.append(
+            Table(
+                trend_data,
+                colWidths=[3.0 * inch, 2.0 * inch]
+            )
+        )
+    
+ #   story.append(PageBreak())
 
-        else:
+    story.append(Spacer(1, 15))
 
-            story.append(Paragraph(
-                "No comparable finding trend metrics are available.",
-                styles["ExecSmall"]
-            ))
-
-    else:
-
-        story.append(Paragraph(
-            "No previous assessment data was available for comparison.",
-            styles["ExecSmall"]
-        ))
-
-    # =========================================================
-    # PAGE 2 — PRIORITY ATTENTION
-    # =========================================================
-
-    story.append(PageBreak())
-
-    story.append(Paragraph(
-        "Priority Areas Requiring Executive Attention",
-        styles["ExecTitle"]
-    ))
-
-    story.append(Paragraph(
-        "HIGHEST-RISK SUBSCRIPTIONS AND RESOURCE GROUPS",
-        styles["ExecSubtitle"]
-    ))
-
-    story.append(HRFlowable(
-        width="100%",
-        thickness=1.2,
-        color=blue,
-        spaceAfter=9,
-    ))
-
-    story.append(Paragraph(
-        "Highest-Risk Azure Subscriptions",
-        styles["ExecSection"]
-    ))
-
-    story.append(Paragraph(
-        "Subscriptions with the highest calculated risk scores and "
-        "identified Critical, public, identity, or network exposure.",
-        styles["ExecBody"]
-    ))
-
-    subscription_columns = [
-        "Subscription",
-        "Risk Score",
-        "Risk Level",
-        "Critical",
-        "Public Exposure",
-        "Identity Exposure",
-        "Network Exposure",
-    ]
-
-    story.append(executive_table(
-        scorecards_df,
-        subscription_columns,
-        [
-            1.65 * inch,
-            0.65 * inch,
-            0.65 * inch,
-            0.55 * inch,
-            1.0 * inch,
-            1.1 * inch,
-            1.0 * inch,
-        ],
-        max_rows=5,
-    ))
-
-    story.append(Spacer(1, 12))
-
-    # ---------------------------------------------------------
-    # Highest-risk resource groups
-    # ---------------------------------------------------------
-
-    story.append(Paragraph(
-        "Highest-Risk Resource Groups",
-        styles["ExecSection"]
-    ))
-
-    story.append(Paragraph(
-        "The resource groups with the highest calculated risk scores.",
-        styles["ExecBody"]
-    ))
-
-    resourcegroup_columns = [
-        "Subscription",
-        "Resource Group",
-        "Risk Score",
-        "AccountabilityOwner",
-    ]
-
-    story.append(executive_table(
-        resourcegroup_df,
-        resourcegroup_columns,
-        [
-            2.0 * inch,
-            2.0 * inch,
-            0.9 * inch,
-            2.3 * inch,
-        ],
-        max_rows=5,
-    ))
-
-    story.append(Spacer(1, 12))
-
-    # ---------------------------------------------------------
-    # Executive remediation focus
-    # ---------------------------------------------------------
-
-    story.append(Paragraph(
-        "Executive Remediation Focus",
-        styles["ExecSection"]
-    ))
-
-    priorities = [
-        (
-            "1. Critical findings",
-            "Prioritize remediation of all Critical-severity findings."
-        ),
-        (
-            "2. Public exposure",
-            "Address resources and services exposed to unnecessary "
-            "external or public access."
-        ),
-        (
-            "3. Identity exposure",
-            "Prioritize identity weaknesses that could enable "
-            "unauthorized access or privilege escalation."
-        ),
-        (
-            "4. Accountability",
-            "Ensure high-risk subscriptions and resource groups "
-            "have clear remediation ownership."
-        ),
-    ]
-
-    priority_rows = []
-
-    for heading, description in priorities:
-
-        priority_rows.append([
-            Paragraph(
-                f"<b>{safe(heading)}</b>",
-                styles["ExecTableCell"]
-            ),
-            Paragraph(
-                safe(description),
-                styles["ExecTableCell"]
-            ),
-        ])
-
-    priority_table = Table(
-        priority_rows,
-        colWidths=[
-            1.65 * inch,
-            5.55 * inch,
-        ],
+    story.append(
+        Paragraph(
+            "Priority Security Risks",
+            styles["Heading1"]
+        )
+    )
+    story.append(
+        Paragraph(
+            "Highest-risk subscriptions requiring executive attention.",
+            styles["BodyText"]
+        )
     )
 
-    priority_table.setStyle(TableStyle([
-        ("ROWBACKGROUNDS", (0, 0), (-1, -1), [
-            white,
-            light,
-        ]),
-        ("LINEBELOW", (0, 0), (-1, -1), 0.35, border),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    top_subs = scorecards_df.head(5)
+
+    sub_cols = [
+        c for c in [
+            "Subscription",
+            "Risk Score",
+            "Risk Level",
+            "Critical",
+            "Public Exposure",
+            "Identity Exposure",
+            "Network Exposure",
+        ]
+        if c in top_subs.columns
+    ]
+
+    data = [sub_cols]
+
+    data.extend(
+        top_subs[sub_cols]
+        .astype(str)
+        .values
+        .tolist()
+    )
+
+    subs = Table(
+        data,
+        colWidths=[
+            2.40 * inch,   # Subscription
+            0.65 * inch,   # Score
+            0.75 * inch,   # Level
+            0.55 * inch,   # Critical
+            0.75 * inch,   # Public
+            0.75 * inch,   # Identity
+            0.75 * inch,   # Network
+        ][:len(sub_cols)]
+    )
+
+    subs.setStyle(
+        TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ])
+    )
+
+    story.append(subs)
+
+    story.append(
+        Spacer(1, 15)
+    )
+
+    story.append(
+        Paragraph(
+            "Highest-Risk Resource Groups",
+            styles["Heading2"]
+        )
+    )
+
+    top_rgs = resourcegroup_df.head(5)
+
+    rg_cols = [
+        c for c in [
+            "Subscription",
+            "Resource Group",
+            "Risk Score",
+            "AccountabilityOwner",
+        ]
+        if c in top_rgs.columns
+    ]
+
+    rg_data = [rg_cols]
+
+    rg_data.extend(
+        top_rgs[rg_cols]
+        .astype(str)
+        .values.tolist()
+    )
+
+    rg_table = Table(
+        rg_data,
+        colWidths=[
+            2.0*inch,
+            2.0*inch,
+            0.8*inch,
+            1.7*inch,
+        ][:len(rg_cols)]
+    )
+
+    rg_table.setStyle(TableStyle([
+        ("GRID",(0,0),(-1,-1),0.5,colors.black),
+        ("BACKGROUND",(0,0),(-1,0),colors.lightgrey),
+        ("FONTSIZE",(0,0),(-1,-1),8),
     ]))
 
-    story.append(priority_table)
+    story.append(rg_table)
 
-    # =========================================================
-    # BUILD PDF
-    # =========================================================
-
-    doc.build(
-        story,
-        onFirstPage=page_chrome,
-        onLaterPages=page_chrome,
+    story.append(
+        Spacer(1,15)
     )
+
+    story.append(
+        Paragraph(
+            "Management Priorities",
+            styles["Heading2"]
+        )
+    )
+
+    priorities = [
+        "Prioritize remediation of Critical findings.",
+        "Address Public and Identity Exposure findings.",
+        "Reduce unassigned Critical findings.",
+        "Continue expanding assessment coverage while maintaining trend consistency.",
+    ]
+
+    for item in priorities:
+        story.append(
+            Paragraph(
+                f"• {item}",
+                styles["BodyText"]
+            )
+        )
+
+    doc.build(story)
+
 
 # ============================================================
 # MAIN
@@ -2097,9 +1672,15 @@ def main():
         exist_ok=True,
     )
 
-    history_file = (
-        output_dir
-        / "cloud_history.csv"
+  #  history_file = (
+  #      output_dir
+  #      / "cloud_history.csv"
+  #  )
+
+    history_root = (
+        Path(__file__).resolve().parent
+        / "reports"
+        / "history"
     )
 
     subscription_history_file = (
@@ -2111,6 +1692,37 @@ def main():
         args.inventory,
         dtype=str,
         keep_default_na=False,
+    )
+
+    # Remove exact duplicate findings while preserving distinct credentials
+    dedupe_columns = [
+        "SUBSCRIPTION_ID",
+        "RESOURCE_UID",
+        "CHECK_ID",
+        "RESOURCE_NAME",
+    ]
+
+    for col in dedupe_columns:
+        inventory[col] = (
+            inventory[col]
+            .fillna("")
+            .astype(str)
+            .str.strip()
+            .str.lower()
+        )
+
+    before_count = len(inventory)
+
+    inventory = inventory.drop_duplicates(
+        subset=dedupe_columns,
+        keep="first"
+    ).copy()
+
+    removed_count = before_count - len(inventory)
+
+    print(
+        f"Duplicate findings removed: {removed_count:,} "
+        f"({before_count:,} -> {len(inventory):,})"
     )
 
     required_inventory_columns = [
@@ -3151,72 +2763,97 @@ def main():
         metrics
     )
 
-    history_row = {
-        "AssessmentDate":
-            pd.Timestamp.now("UTC").strftime(
-                "%Y-%m-%d"
-            ),
-
-        "PortfolioRiskScore":
-            portfolio_risk_score,
-
-        "OverallRisk":
-            overall_risk_level,
-
-        "CriticalCount":
-            (
-                inventory["SEVERITY"]
-                == "Critical"
-            ).sum(),
-
-        "HighCount":
-            (
-                inventory["SEVERITY"]
-                == "High"
-            ).sum(),
-
-        "MediumCount":
-            (
-                inventory["SEVERITY"]
-                == "Medium"
-            ).sum(),
-
-        "Subscriptions":
-            inventory[
-                "SUBSCRIPTION_NAME"
-            ].nunique(),
-
-        "ResourceGroups":
-            inventory[
-                "RESOURCE_GROUP"
-            ].nunique(),
-    }
-
-    history_snapshot_df = pd.DataFrame(
-        [history_row]
+    history_df = build_history_from_reports(
+        history_root
     )
 
-    if history_file.exists():
+    history_df = pd.concat(
+        [
+            history_df,
+            pd.DataFrame(
+                [
+                    {
+                        "AssessmentDate":
+                            pd.Timestamp.now("UTC").strftime(
+                                "%Y-%m-%d"
+                            ),
 
-        existing_history_df = pd.read_csv(
-            history_file
-        )
+                        "PortfolioRiskScore":
+                            portfolio_risk_score,
 
-        history_snapshot_df = pd.concat(
-            [
-                existing_history_df,
-                history_snapshot_df,
-            ],
-            ignore_index=True,
+                        "OverallRisk":
+                            overall_risk_level,
+
+                        "CriticalCount":
+                            (
+                                inventory["SEVERITY"]
+                                == "Critical"
+                            ).sum(),
+
+                        "HighCount":
+                            (
+                                inventory["SEVERITY"]
+                                == "High"
+                            ).sum(),
+
+                        "MediumCount":
+                            (
+                                inventory["SEVERITY"]
+                                == "Medium"
+                            ).sum(),
+
+                        "Subscriptions":
+                            inventory[
+                                "SUBSCRIPTION_NAME"
+                            ].nunique(),
+                    }
+                ]
+            )
+        ],
+        ignore_index=True,
+    )
+
+    history_df["AssessmentDate"] = pd.to_datetime(
+        history_df["AssessmentDate"]
+    )
+
+    history_df = (
+        history_df
+        .sort_values(
+            "AssessmentDate"
         )
+        .drop_duplicates(
+            subset=["AssessmentDate"],
+            keep="last",
+        )
+    )
 
     # Keep one portfolio snapshot per UTC assessment date. Scheduled or manual
     # reruns on the same day replace that day's snapshot instead of inflating trends.
-    history_snapshot_df = history_snapshot_df.drop_duplicates(
-        subset=["AssessmentDate"], keep="last"
+  #  history_snapshot_df = history_snapshot_df.drop_duplicates(
+  #      subset=["AssessmentDate"], keep="last"
+  #  )
+
+    history_file = (
+        output_dir
+        / "cloud_history.csv"
     )
 
-    history_snapshot_df.to_csv(
+    print(
+        f"History assessments loaded: "
+        f"{len(history_df)}"
+    )
+
+    print(
+        history_df[
+            [
+                "AssessmentDate",
+                "PortfolioRiskScore",
+            ]
+        ]
+    )
+
+    history_df.to_csv(
         history_file,
         index=False,
     )
@@ -3285,6 +2922,11 @@ def main():
             history_file,
         )
     )
+
+  #  trend_charts = generate_trend_charts(
+  #      output_dir,
+  #      output_dir / "cloud_history.csv",
+  #  )
 
     # -----------------------------------
     # Export CSVs
