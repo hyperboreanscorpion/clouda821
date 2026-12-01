@@ -84,7 +84,7 @@ TEMPERATURE = float(
 MAX_FINDINGS_PER_SUBSCRIPTION = int(
     os.getenv(
         "MAX_FINDINGS_PER_SUBSCRIPTION",
-        "100"
+        "200"
     )
 )
 
@@ -169,7 +169,7 @@ def load_subscription_risk_metadata(
 
     for _, row in scorecards_df.iterrows():
 
-        subscription = row["Subscription"].strip()
+        subscription = str(row["Subscription"]).strip()
 
         if not subscription:
             continue
@@ -861,10 +861,16 @@ def main():
      #       )
 
             subscription_risk = risk_metadata.get(
-                subscription_name,
+                str(subscription_name).strip(),
                 {}
             )
-
+        
+            if not subscription_risk:
+                log(
+                    f"WARNING: No scorecard entry found for "
+                    f"subscription: {subscription_name}"
+                )
+    
             risk_score = subscription_risk.get(
                 "RISK_SCORE",
                 ""
