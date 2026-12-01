@@ -1,3 +1,9 @@
+--input "$(Pipeline.Workspace)/YOUR_INVENTORY_PATH/cloud_inventory.csv"
+--scorecards "$(Pipeline.Workspace)/YOUR_SCORECARD_PATH/cloud_subscription_scorecards.csv"
+--output "$(Build.ArtifactStagingDirectory)/cloud-ai-reports"
+--prompt "cloudsec_analysis_prompt.md"
+
+
 [02-cloud-ai] Loading inventory: /home/vsts/work/1/s/reports/history/20261201/cloud_inventory.csv
 Traceback (most recent call last):
   File "/home/vsts/work/1/s/02_cloud_llm_analysis.py", line 1201, in <module>
