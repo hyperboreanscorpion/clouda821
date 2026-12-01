@@ -653,9 +653,14 @@ def analyze_subscription(
  #       + findings_payload
  #   )
 
+    if not risk_score or not risk_level:
+        raise ValueError(
+            f"Missing authoritative risk metadata for {subscription_name}"
+        )
+    
     findings_payload = (
-        f"SUPPLIED_RISK_SCORE: {risk_score or 'NEEDS_REVIEW'}\n"
-        f"SUPPLIED_RISK_LEVEL: {risk_level or 'NEEDS_REVIEW'}\n\n"
+        f"AUTHORITATIVE_ARC_RISK_SCORE: {risk_score}\n"
+        f"AUTHORITATIVE_ARC_RISK_LEVEL: {risk_level}\n\n"
         + findings_payload
     )
 
