@@ -1,3 +1,36 @@
+# Remove exact duplicate findings while preserving distinct credentials
+dedupe_columns = [
+    "SUBSCRIPTION_ID",
+    "RESOURCE_UID",
+    "CHECK_ID",
+    "RESOURCE_NAME",
+]
+
+for col in dedupe_columns:
+    inventory[col] = (
+        inventory[col]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .str.lower()
+    )
+
+before_count = len(inventory)
+
+inventory = inventory.drop_duplicates(
+    subset=dedupe_columns,
+    keep="first"
+).copy()
+
+removed_count = before_count - len(inventory)
+
+print(
+    f"Duplicate findings removed: {removed_count:,} "
+    f"({before_count:,} -> {len(inventory):,})"
+)
+
+
+
 SCAN_DATE	SUBSCRIPTION_NAME	TENANT_NAME	SUBSCRIPTION_ID	RESOURCE_TYPE	RESOURCE_NAME	RESOURCE_UID	RESOURCE_GROUP	CHECK_ID
 2026-11-27T23:01:49.807956	Tenant: seaboardcorp.onmicrosoft.com	seaboardcorp.onmicrosoft.com	cd7ba155-7fcf-43d7-926a-d9dfe6e7d0f3	NotDefined	ALMAccelerator-PowerPlatform (password: ALMAccelerator-PowerPlatform)	1174504f-a45d-45ca-a0e2-4c29764ada4a	tenant	entra_app_registration_credential_not_expired
 2026-11-27T23:01:49.807956	Tenant: seaboardcorp.onmicrosoft.com	seaboardcorp.onmicrosoft.com	cd7ba155-7fcf-43d7-926a-d9dfe6e7d0f3	NotDefined	Microsoft 365 Assessment Tool (password: M365Assessment)	18be445b-7816-4d6b-91f7-10cfed86cee7	tenant	entra_app_registration_credential_not_expired
