@@ -1303,6 +1303,7 @@ def build_pdf(
 
     doc.build(story, onFirstPage=page_chrome, onLaterPages=page_chrome)
 
+
 def build_executive_pdf(
     metrics_df,
     trend_df,
@@ -1312,6 +1313,8 @@ def build_executive_pdf(
     output_pdf,
 ):
     from reportlab.lib.units import inch
+    from reportlab.lib.enums import TA_LEFT, TA_CENTER
+    from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import (
         SimpleDocTemplate,
         Paragraph,
@@ -1320,127 +1323,426 @@ def build_executive_pdf(
         TableStyle,
         PageBreak,
         Image,
+        HRFlowable,
+        KeepTogether,
     )
+    from xml.sax.saxutils import escape
+
+    # =========================================================
+    # CORPORATE THEME - MATCH MANAGEMENT REPORT
+    # =========================================================
+
+    navy = colors.HexColor("#17365D")
+    blue = colors.HexColor("#0078D4")
+    light_blue = colors.HexColor("#EAF2F8")
+    slate = colors.HexColor("#526477")
+    border = colors.HexColor("#D7DEE7")
+    light_bg = colors.HexColor("#F3F6F9")
+    dark_text = colors.HexColor("#263445")
+
+    red = colors.HexColor("#C62828")
+    amber = colors.HexColor("#B26A00")
+    green = colors.HexColor("#237A4B")
 
     styles = getSampleStyleSheet()
 
-    doc = SimpleDocTemplate(
-        str(output_pdf),
-        pagesize=letter,
-        rightMargin=0.55 * inch,
-        leftMargin=0.55 * inch,
-        topMargin=0.55 * inch,
-        bottomMargin=0.55 * inch,
-    )
+    styles.add(ParagraphStyle(
+        name="ExecTitle",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=23,
+        leading=27,
+        textColor=navy,
+        alignment=TA_LEFT,
+        spaceAfter=5,
+    ))
 
-    story = []
+    styles.add(ParagraphStyle(
+        name="ExecSubtitle",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=11,
+        textColor=slate,
+        spaceAfter=8,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecSection",
+        parent=styles["Heading2"],
+        fontName="Helvetica-Bold",
+        fontSize=13,
+        leading=16,
+        textColor=navy,
+        spaceBefore=7,
+        spaceAfter=5,
+        keepWithNext=True,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecSubsection",
+        parent=styles["Heading3"],
+        fontName="Helvetica-Bold",
+        fontSize=9,
+        leading=12,
+        textColor=slate,
+        spaceBefore=5,
+        spaceAfter=4,
+        keepWithNext=True,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecBody",
+        parent=styles["BodyText"],
+        fontSize=8,
+        leading=11,
+        textColor=dark_text,
+        spaceAfter=5,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecSmall",
+        parent=styles["BodyText"],
+        fontSize=6.8,
+        leading=8.5,
+        textColor=dark_text,
+        wordWrap="CJK",
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecTableHeader",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=6.8,
+        leading=8,
+        textColor=colors.white,
+        alignment=TA_LEFT,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecKpiValue",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=17,
+        leading=19,
+        textColor=navy,
+        alignment=TA_CENTER,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecKpiLabel",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=6.5,
+        leading=8,
+        textColor=slate,
+        alignment=TA_CENTER,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ExecKpiNote",
+        parent=styles["Normal"],
+        fontSize=6,
+        leading=7,
+        textColor=slate,
+        alignment=TA_CENTER,
+    ))
+
+    # =========================================================
+    # HELPERS
+    # =========================================================
+
+    def safe(value):
+        if pd.isna(value):
+            return "—"
+
+        value = str(value).strip()
+
+        return escape(value if value else "—").replace(
+            "\n", "<br/>"
+        )
 
     def metric(name, default="N/A"):
+
+        if metrics_df is None or metrics_df.empty:
+            return default
+
         vals = metrics_df.loc[
             metrics_df["Metric"] == name,
             "Value"
         ]
+
         return vals.iloc[0] if not vals.empty else default
 
-    # =========================================================
-    # PAGE 1
-    # =========================================================
+    def make_table(df, widths=None, max_rows=5):
 
-    header = Table(
-        [[
-            Paragraph(
-                "Cloud Security Executive Summary",
-                styles["Title"]
+        if df is None or df.empty:
+            return Paragraph(
+                "No data available.",
+                styles["ExecBody"]
             )
-        ]],
-        colWidths=[7.0 * inch]
-    )
 
-    header.setStyle(
-        TableStyle([
-            ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#17365D")),
-            ("TEXTCOLOR", (0,0), (-1,-1), colors.white),
-            ("TOPPADDING", (0,0), (-1,-1), 10),
-            ("BOTTOMPADDING", (0,0), (-1,-1), 10),
-        ])
-    )
+        view = df.head(max_rows).copy()
 
-    story.append(header)
+        data = [[
+            Paragraph(safe(c), styles["ExecTableHeader"])
+            for c in view.columns
+        ]]
 
-    story.append(
-        Paragraph(
-            pd.Timestamp.now("UTC").strftime(
-                "%B %d, %Y"
-            ),
-            styles["Normal"]
+        for row in view.itertuples(index=False, name=None):
+
+            data.append([
+                Paragraph(
+                    safe(value),
+                    styles["ExecSmall"]
+                )
+                for value in row
+            ])
+
+        table = Table(
+            data,
+            colWidths=widths,
+            repeatRows=1,
+            hAlign="LEFT",
         )
+
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), navy),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+             [colors.white, light_bg]),
+            ("GRID", (0, 0), (-1, -1), 0.35, border),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+
+        return table
+
+    def kpi_card(label, value, note="", accent=blue):
+
+        card = Table([
+            [Paragraph(safe(value), styles["ExecKpiValue"])],
+            [Paragraph(safe(label).upper(), styles["ExecKpiLabel"])],
+            [Paragraph(safe(note), styles["ExecKpiNote"])],
+        ], colWidths=[1.67 * inch])
+
+        card.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), light_bg),
+            ("BOX", (0, 0), (-1, -1), 0.6, border),
+            ("LINEABOVE", (0, 0), (-1, 0), 3, accent),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+
+        return card
+
+    def page_chrome(canvas, doc):
+
+        canvas.saveState()
+
+        width, height = letter
+
+        canvas.setStrokeColor(border)
+        canvas.setLineWidth(0.6)
+
+        canvas.line(
+            0.58 * inch,
+            0.48 * inch,
+            width - 0.58 * inch,
+            0.48 * inch,
+        )
+
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(slate)
+
+        canvas.drawString(
+            0.58 * inch,
+            0.30 * inch,
+            "ARC  |  AZURE CLOUD SECURITY  |  SECURITY LEADERSHIP"
+        )
+
+        canvas.drawRightString(
+            width - 0.58 * inch,
+            0.30 * inch,
+            f"Page {doc.page} of 2"
+        )
+
+        canvas.restoreState()
+
+    # =========================================================
+    # DOCUMENT
+    # =========================================================
+
+    doc = SimpleDocTemplate(
+        str(output_pdf),
+        pagesize=letter,
+        rightMargin=0.58 * inch,
+        leftMargin=0.58 * inch,
+        topMargin=0.48 * inch,
+        bottomMargin=0.65 * inch,
+        title="ARC Cloud Security Executive Report",
+        author="ARC Cloud Security",
     )
 
-    story.append(Spacer(1, 15))
+    story = []
 
-    summary_text = (
-        f"Overall portfolio risk is "
-        f"<b>{metric('Overall Risk')}</b> "
-        f"(Score {metric('Portfolio Risk Score')}/100). "
-        f"The assessment evaluated "
-        f"{metric('Subscriptions')} subscriptions and identified "
-        f"{metric('Criticals')} Critical findings and "
-        f"{metric('Highs')} High findings. "
-        f"Public exposure was identified in "
-        f"{metric('Subscriptions With Public Exposure')} subscriptions "
-        f"and identity exposure was identified in "
-        f"{metric('Subscriptions With Identity Exposure')} subscriptions."
+    # =========================================================
+    # PAGE 1 - EXECUTIVE POSTURE
+    # =========================================================
+
+    story.append(Paragraph(
+        "ARC Cloud Security",
+        styles["ExecTitle"]
+    ))
+
+    story.append(Paragraph(
+        "EXECUTIVE SECURITY ASSESSMENT  |  "
+        + pd.Timestamp.now(tz="UTC").strftime("%B %d, %Y UTC"),
+        styles["ExecSubtitle"]
+    ))
+
+    story.append(HRFlowable(
+        width="100%",
+        thickness=1.2,
+        color=blue,
+        spaceAfter=7,
+    ))
+
+    story.append(Paragraph(
+        "Executive posture",
+        styles["ExecSection"]
+    ))
+
+    overall = metric("Overall Risk")
+    score = metric("Portfolio Risk Score")
+    critical = metric("Criticals", 0)
+    high = metric("Highs", 0)
+
+    risk_color = (
+        red if str(overall).upper() == "RED"
+        else amber if str(overall).upper() == "ORANGE"
+        else green
     )
 
-    executive_box = Table(
-        [[
-            Paragraph(
-                summary_text,
-                styles["BodyText"]
-            )
-        ]],
-        colWidths=[6.8 * inch]
-    )
-
-    executive_box.setStyle(
-        TableStyle([
-            ("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#F3F6F9")),
-            ("BOX",(0,0),(-1,-1),1,colors.HexColor("#D7DEE7")),
-            ("LEFTPADDING",(0,0),(-1,-1),10),
-            ("RIGHTPADDING",(0,0),(-1,-1),10),
-        ])
-    )
-
-    story.append(Spacer(1, 15))
-
-    kpi_data = [[
-        f"Risk\n{metric('Overall Risk')}",
-        f"Score\n{metric('Portfolio Risk Score')}",
-        f"Criticals\n{metric('Criticals')}",
-        f"Public Exposure\n{metric('Subscriptions With Public Exposure')}",
-    ]]
-
-    kpis = Table(
-        kpi_data,
-        colWidths=[1.6*inch]*4,
-    )
+    kpis = Table([[
+        kpi_card(
+            "Overall risk",
+            overall,
+            "Portfolio classification",
+            risk_color
+        ),
+        kpi_card(
+            "Portfolio score",
+            score,
+            "0–100 scoring model"
+        ),
+        kpi_card(
+            "Critical findings",
+            critical,
+            "Immediate remediation",
+            red
+        ),
+        kpi_card(
+            "High findings",
+            high,
+            "Priority remediation",
+            amber
+        ),
+    ]], colWidths=[1.75 * inch] * 4)
 
     kpis.setStyle(TableStyle([
-        ("GRID",(0,0),(-1,-1),0.5,colors.black),
-        ("ALIGN",(0,0),(-1,-1),"CENTER"),
-        ("FONTSIZE",(0,0),(-1,-1),10),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 2),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
     ]))
 
     story.append(kpis)
 
-    story.append(Spacer(1, 15))
+    story.append(Spacer(1, 7))
 
-    story.append(
-        Paragraph(
-            "Portfolio Trend",
-            styles["Heading2"]
-        )
+    # Executive summary
+
+    story.append(Paragraph(
+        "Executive summary",
+        styles["ExecSubsection"]
+    ))
+
+    summary = (
+        f"The assessment evaluated "
+        f"<b>{safe(metric('Subscriptions'))}</b> Azure subscriptions "
+        f"and identified <b>{safe(critical)}</b> Critical and "
+        f"<b>{safe(high)}</b> High-severity findings. "
+        f"Overall portfolio risk is "
+        f"<b>{safe(overall)}</b>, with a risk score of "
+        f"<b>{safe(score)}/100</b>."
+        f"<br/><br/>"
+        f"Public exposure was identified across "
+        f"<b>{safe(metric('Subscriptions With Public Exposure', 0))}</b> "
+        f"subscriptions, while identity-related exposure was identified "
+        f"across "
+        f"<b>{safe(metric('Subscriptions With Identity Exposure', 0))}</b> "
+        f"subscriptions. These exposures represent priority areas for "
+        f"security leadership and engineering remediation."
     )
+
+    summary_table = Table(
+        [[Paragraph(summary, styles["ExecBody"])]],
+        colWidths=[6.85 * inch]
+    )
+
+    summary_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), light_bg),
+        ("BOX", (0, 0), (-1, -1), 0.6, border),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+
+    story.append(summary_table)
+
+    # Leadership signals
+
+    story.append(Paragraph(
+        "Leadership signals",
+        styles["ExecSubsection"]
+    ))
+
+    signals = pd.DataFrame([
+        {
+            "Leadership indicator": "Subscriptions assessed",
+            "Result": metric("Subscriptions"),
+        },
+        {
+            "Leadership indicator": "Unassigned Critical findings",
+            "Result": metric("Critical Findings Unassigned"),
+        },
+        {
+            "Leadership indicator": "Assigned Critical findings",
+            "Result": metric("Critical Findings Assigned"),
+        },
+        {
+            "Leadership indicator": "Resource group accountability coverage",
+            "Result": metric("Resource Group Accountability Coverage"),
+        },
+    ])
+
+    story.append(make_table(
+        signals,
+        widths=[4.65 * inch, 2.2 * inch],
+        max_rows=4
+    ))
+
+    # Portfolio trend
+
+    story.append(Paragraph(
+        "Portfolio risk and assessment trend",
+        styles["ExecSubsection"]
+    ))
 
     trend_chart = (
         trend_charts.get("portfolio_trend")
@@ -1449,54 +1751,65 @@ def build_executive_pdf(
     )
 
     if trend_chart and Path(trend_chart).exists():
-        story.append(
-            Image(
-                str(trend_chart),
-                width=6.5*inch,
-                height=3.0*inch
-            )
-        )
 
-    if trend_df is not None and not trend_df.empty:
+        story.append(Image(
+            str(trend_chart),
+            width=6.7 * inch,
+            height=1.55 * inch,
+            kind="proportional",
+        ))
 
-        trend_data = [
-            ["Metric", "Value"]
-        ]
+    elif trend_df is not None and not trend_df.empty:
 
-        trend_data.extend(
-            trend_df[
-                ["Metric", "Value"]
-            ]
-            .head(6)
-            .values
-            .tolist()
-        )
+        story.append(make_table(
+            trend_df[["Metric", "Value"]],
+            widths=[4.0 * inch, 2.0 * inch],
+            max_rows=4
+        ))
 
-        story.append(
-            Table(
-                trend_data,
-                colWidths=[3.0 * inch, 2.0 * inch]
-            )
-        )
-    
- #   story.append(PageBreak())
+    story.append(Paragraph(
+        "Trend measurements reflect changes in finding volume and "
+        "assessment coverage, not a direct percentage reduction in "
+        "portfolio risk.",
+        styles["ExecSmall"]
+    ))
 
-    story.append(Spacer(1, 15))
+    # =========================================================
+    # PAGE 2 - PRIORITY EXPOSURES AND MANAGEMENT ACTIONS
+    # =========================================================
 
-    story.append(
-        Paragraph(
-            "Priority Security Risks",
-            styles["Heading1"]
-        )
-    )
-    story.append(
-        Paragraph(
-            "Highest-risk subscriptions requiring executive attention.",
-            styles["BodyText"]
-        )
-    )
+    story.append(PageBreak())
 
-    top_subs = scorecards_df.head(5)
+    story.append(Paragraph(
+        "ARC Cloud Security",
+        styles["ExecTitle"]
+    ))
+
+    story.append(Paragraph(
+        "EXECUTIVE PRIORITIES  |  "
+        + pd.Timestamp.now(tz="UTC").strftime("%B %d, %Y UTC"),
+        styles["ExecSubtitle"]
+    ))
+
+    story.append(HRFlowable(
+        width="100%",
+        thickness=1.2,
+        color=blue,
+        spaceAfter=7,
+    ))
+
+    story.append(Paragraph(
+        "Priority security risks",
+        styles["ExecSection"]
+    ))
+
+    story.append(Paragraph(
+        "Highest-risk Azure subscriptions requiring leadership "
+        "visibility and remediation oversight.",
+        styles["ExecBody"]
+    ))
+
+    # Highest-risk subscriptions
 
     sub_cols = [
         c for c in [
@@ -1508,55 +1821,29 @@ def build_executive_pdf(
             "Identity Exposure",
             "Network Exposure",
         ]
-        if c in top_subs.columns
+        if c in scorecards_df.columns
     ]
 
-    data = [sub_cols]
+    story.append(make_table(
+        scorecards_df[sub_cols],
+        widths=[
+            2.15 * inch,
+            0.65 * inch,
+            0.72 * inch,
+            0.65 * inch,
+            0.85 * inch,
+            0.85 * inch,
+            0.85 * inch,
+        ][:len(sub_cols)],
+        max_rows=5
+    ))
 
-    data.extend(
-        top_subs[sub_cols]
-        .astype(str)
-        .values
-        .tolist()
-    )
+    # Highest-risk resource groups
 
-    subs = Table(
-        data,
-        colWidths=[
-            2.40 * inch,   # Subscription
-            0.65 * inch,   # Score
-            0.75 * inch,   # Level
-            0.55 * inch,   # Critical
-            0.75 * inch,   # Public
-            0.75 * inch,   # Identity
-            0.75 * inch,   # Network
-        ][:len(sub_cols)]
-    )
-
-    subs.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ])
-    )
-
-    story.append(subs)
-
-    story.append(
-        Spacer(1, 15)
-    )
-
-    story.append(
-        Paragraph(
-            "Highest-Risk Resource Groups",
-            styles["Heading2"]
-        )
-    )
-
-    top_rgs = resourcegroup_df.head(5)
+    story.append(Paragraph(
+        "Highest-risk resource groups",
+        styles["ExecSubsection"]
+    ))
 
     rg_cols = [
         c for c in [
@@ -1565,62 +1852,107 @@ def build_executive_pdf(
             "Risk Score",
             "AccountabilityOwner",
         ]
-        if c in top_rgs.columns
+        if c in resourcegroup_df.columns
     ]
 
-    rg_data = [rg_cols]
+    story.append(make_table(
+        resourcegroup_df[rg_cols],
+        widths=[
+            1.75 * inch,
+            2.0 * inch,
+            0.8 * inch,
+            2.1 * inch,
+        ][:len(rg_cols)],
+        max_rows=5
+    ))
 
-    rg_data.extend(
-        top_rgs[rg_cols]
-        .astype(str)
-        .values.tolist()
-    )
+    # Management priorities
 
-    rg_table = Table(
-        rg_data,
-        colWidths=[
-            2.0*inch,
-            2.0*inch,
-            0.8*inch,
-            1.7*inch,
-        ][:len(rg_cols)]
-    )
-
-    rg_table.setStyle(TableStyle([
-        ("GRID",(0,0),(-1,-1),0.5,colors.black),
-        ("BACKGROUND",(0,0),(-1,0),colors.lightgrey),
-        ("FONTSIZE",(0,0),(-1,-1),8),
-    ]))
-
-    story.append(rg_table)
-
-    story.append(
-        Spacer(1,15)
-    )
-
-    story.append(
-        Paragraph(
-            "Management Priorities",
-            styles["Heading2"]
-        )
-    )
+    story.append(Paragraph(
+        "Management priorities",
+        styles["ExecSection"]
+    ))
 
     priorities = [
-        "Prioritize remediation of Critical findings.",
-        "Address Public and Identity Exposure findings.",
-        "Reduce unassigned Critical findings.",
-        "Continue expanding assessment coverage while maintaining trend consistency.",
+        (
+            "01",
+            "Critical remediation",
+            "Prioritize remediation of all Critical-severity findings "
+            "and track closure through accountable engineering teams."
+        ),
+        (
+            "02",
+            "External and identity exposure",
+            "Address public exposure, identity weaknesses, privileged "
+            "access, and network configurations that increase attack paths."
+        ),
+        (
+            "03",
+            "Ownership and accountability",
+            "Reduce unassigned Critical findings and improve subscription "
+            "and resource group ownership coverage."
+        ),
+        (
+            "04",
+            "Security governance",
+            "Maintain consistent assessment coverage, monitor finding "
+            "trends, and track remediation progress across subscriptions."
+        ),
     ]
 
-    for item in priorities:
-        story.append(
-            Paragraph(
-                f"• {item}",
-                styles["BodyText"]
-            )
-        )
+    priority_data = []
 
-    doc.build(story)
+    for number, heading, description in priorities:
+
+        priority_data.append([
+            Paragraph(
+                f"<b>{number}</b>",
+                styles["ExecBody"]
+            ),
+            Paragraph(
+                f"<b>{heading}</b><br/>{description}",
+                styles["ExecBody"]
+            )
+        ])
+
+    priority_table = Table(
+        priority_data,
+        colWidths=[0.45 * inch, 6.4 * inch]
+    )
+
+    priority_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), light_blue),
+        ("TEXTCOLOR", (0, 0), (0, -1), navy),
+        ("GRID", (0, 0), (-1, -1), 0.35, border),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (0, -1), "CENTER"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+
+    story.append(priority_table)
+
+    story.append(Spacer(1, 8))
+
+    story.append(Paragraph(
+        "<b>Executive oversight:</b> Security leadership should "
+        "review Critical remediation progress, validate ownership "
+        "of high-risk resources, and monitor portfolio-level "
+        "security improvements between assessment cycles.",
+        styles["ExecBody"]
+    ))
+
+    # =========================================================
+    # BUILD PDF - EXACTLY TWO DESIGNED PAGES
+    # =========================================================
+
+    doc.build(
+        story,
+        onFirstPage=page_chrome,
+        onLaterPages=page_chrome,
+    )
 
 
 # ============================================================
