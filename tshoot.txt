@@ -1,3 +1,17 @@
+[02-cloud-ai] Loading inventory: /home/vsts/work/1/s/reports/history/20261201/cloud_inventory.csv
+Traceback (most recent call last):
+  File "/home/vsts/work/1/s/02_cloud_llm_analysis.py", line 1201, in <module>
+    main()
+  File "/home/vsts/work/1/s/02_cloud_llm_analysis.py", line 796, in main
+    str(subscription_name).strip(),
+        ^^^^^^^^^^^^^^^^^
+UnboundLocalError: cannot access local variable 'subscription_name' where it is not associated with a value
+
+##[error]Bash exited with code '1'.
+Finishing: LLM Analysis
+
+
+
 --scorecards "$(Pipeline.Workspace)/YOUR_ARTIFACT_PATH/cloud_subscription_scorecards.csv"
 
 
