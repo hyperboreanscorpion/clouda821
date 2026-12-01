@@ -1027,7 +1027,38 @@ def build_pdf(
     ]
     signal_table = Table(signal_rows, colWidths=[1.7*inch, 1.7*inch, 1.7*inch, 2.2*inch])
     signal_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),slate),("BACKGROUND",(0,1),(-1,1),pale_blue),("BOX",(0,0),(-1,-1),0.5,border),("INNERGRID",(0,0),(-1,-1),0.35,border),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),6),("RIGHTPADDING",(0,0),(-1,-1),6),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+
     story.append(signal_table)
+
+    story.append(Spacer(1, 15))
+    
+    story.append(Paragraph(
+        "Understanding Assessment Check Wording",
+        styles["Subsection"]
+    ))
+
+    check_wording_df = pd.DataFrame([
+        {
+            "Assessment scope": "Microsoft Entra ID / tenant",
+            "How the check is worded":
+                "Often describes the security weakness being detected",
+            "What it means":
+                "The check identifies a condition that should not exist",
+        },
+        {
+            "Assessment scope": "Azure resource / subscription",
+            "How the check is worded":
+                "Often describes the desired security configuration",
+            "What it means":
+                "The check identifies a resource that does not meet the desired configuration",
+        },
+    ])
+
+    story.append(make_table(
+        check_wording_df,
+        widths=[1.65 * inch, 2.35 * inch, 2.65 * inch],
+        font=7
+    ))
 
     story.append(Spacer(1, 15))
 
@@ -1122,6 +1153,40 @@ def build_pdf(
     story.append(Paragraph("The supplied trending CSV compares finding counts, not the portfolio risk score. Accordingly, the report describes this as a change in finding volume rather than a measured percentage reduction in risk. Exposure groupings are keyword-based classifications of check titles and may overlap; validate the underlying findings before treating a category label as a definitive exposure determination.", styles["BodyReport"]))
     story.append(Paragraph("Ownership interpretation", styles["Subsection"]))
     story.append(Paragraph("A finding is treated as assigned only when a non-empty accountable owner is available from the resource-group ownership mapping. Missing owner metadata is reported as unassigned; where owner mapping data was not supplied, accountability counts should be interpreted as unavailable rather than as evidence of full coverage.", styles["BodyReport"]))
+
+    story.append(Paragraph(
+        "Assessment Finding Interpretation",
+        styles["Subsection"]
+    ))
+
+    story.append(Paragraph(
+        "Prowler assessment checks can use different wording depending "
+        "on the assessment scope. Microsoft Entra ID and tenant-level "
+        "checks commonly describe a security weakness, exposure, or "
+        "condition that should not exist. Azure resource and subscription "
+        "checks commonly describe a recommended security configuration "
+        "or control that a resource is expected to satisfy.",
+        styles["BodyReport"]
+    ))
+
+    story.append(Paragraph(
+        "These wording differences do not represent different assessment "
+        "outcomes. A reported finding indicates that the associated "
+        "security check identified an issue requiring review or "
+        "remediation. For resource-level checks, the finding means the "
+        "resource did not meet the desired security configuration. "
+        "For tenant-level checks, the finding means the identified "
+        "security weakness or condition was present.",
+        styles["BodyReport"]
+    ))
+
+    story.append(Paragraph(
+        "Finding titles should therefore be interpreted in the context "
+        "of their assessment scope and underlying check description. "
+        "The check title describes what Prowler evaluates; the finding "
+        "record represents the issue identified by the assessment.",
+        styles["BodyReport"]
+    ))
 
     doc.build(story, onFirstPage=page_chrome, onLaterPages=page_chrome)
 
